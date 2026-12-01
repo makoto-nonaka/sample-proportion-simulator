@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <title>Sampling Distribution of Sample Proportion Simulator</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <style>
+    body { font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; margin: 24px; line-height: 1.5; }
+    h1 { font-size: 1.5rem; margin-bottom: 0.3rem; }
+    h2 { font-size: 1.1rem; margin: 0 0 8px; }
+    .controls { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin: 18px 0; padding: 14px; border: 1px solid #ddd; border-radius: 12px; }
+    label { display: block; font-weight: 600; }
+    input, select, button { width: 100%; padding: 8px; margin-top: 4px; font-size: 1rem; }
+    button { cursor: pointer; }
+    .charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 24px; }
+    canvas { width: 100%; height: 340px; border: 1px solid #ddd; border-radius: 12px; }
+    .stats { margin: 14px 0; padding: 10px 14px; background: #f7f7f7; border-radius: 10px; }
+    .note { color: #555; font-size: 0.95rem; }
+    .warn { color: #9a4b00; font-weight: 700; }
+    .ok { color: #116611; font-weight: 700; }
+  </style>
+</head>
+<body>
+  <h1>二項分布の正規近似：標本比率 p̂ の標本分布</h1>
+  <p class="note">
+    母比率 p と標本サイズ n を変えながら、成功回数 X ~ Binomial(n, p) から得られる標本比率 p̂ = X/n の sampling distribution をシミュレーションします。
+    赤線は正規近似です。
+  </p>
+
+  <div class="controls">
+    <div>
+      <label>母比率 p</label>
+      <input id="p" type="range" min="0.01" max="0.99" step="0.01" value="0.30">
+      <span id="pValue">0.30</span>
+    </div>
+    <div>
+      <label>標本サイズ n</label>
+      <input id="n" type="range" min="1" max="300" step="1" value="30">
+      <span id="nValue">30</span>
+    </div>
+    <div>
+      <label>標本抽出の回数</label>
+      <select id="reps">
+        <option value="200">200</option>
+        <option value="1000" selected>1000</option>
+        <option value="5000">5000</option>
+        <option value="10000">10000</option>
+      </select>
+    </div>
+    <div>
+      <label>ヒストグラムの階級数</label>
+      <input id="bins" type="range" min="10" max="80" value="35">
+      <span id="binsValue">35</span>
+    </div>
+    <div>
+      <label>&nbsp;</label>
+      <button onclick="runSimulation()">シミュレーション実行</button>
+    </div>
+  </div>
+
+  <div class="stats" id="stats"></div>
+
+  <div class="charts">
+    <div>
+      <h2>成功回数 X の分布</h2>
+      <canvas id="binomial"></canvas>
+    </div>
+    <div>
+      <h2>標本比率 p̂ = X/n の sampling distribution</h2>
+      <canvas id="phat"></canvas>
+    </div>
+  </div>
+
+<script>
+const pSlider = document.getElementById("p");
+const nSlider = document.getElementById("n");
+const binsSlider = document.getElementById("bins");
+
+pSlider.oninput = () => document.getElementById("pValue").textContent = Number(pSlider.value).toFixed(2);
+nSlider.oninput = () => document.getElementById("nValue").textContent = nSlider.value;
+binsSlider.oninput = () => document.getElementById("binsValue").textContent = binsSlider.value;
+
+function mean(arr) {
+  return arr.reduce((a,b) => a + b, 0) / arr.length;
+}
+function sd(arr) {
+  const m = mean(arr);
+  return Math.sqrt(arr.reduce((s,x) => s + (x - m) ** 2, 0) / arr.length);
+}
+function sampleBinomial(n, p) {
+  let x = 0;
+  for (let i = 0; i < n; i++) {
+    if (Math.random() < p) x++;
+  }
+  return x;
+}
+function normalPDF(x, mu, sigma) {
+  if (sigma <= 0) return 0;
+  return Math.exp(-0.5 * ((x - mu) / sigma) ** 2) / (sigma * Math.sqrt(2 * Math.PI));
+}
+function histogram(data, bins, fixedMin=null, fixedMax=null) {
+  const min = fixedMin !== null ? fixedMin : Math.min(...data);
+  const max = fixedMax !== null ? fixedMax : Math.max(...data);
+  const width = (max - min) / bins || 1;
+  const counts = Array(bins).fill(0);
+  for (const x of data) {
+    let i = Math.floor((x - min) / width);
+    if (i >= bins) i = bins - 1;
+    if (i < 0) i = 0;
+    counts[i]++;
+  }
+  return {min, max, width, counts};
+}
+
+function drawHistogram(canvasId, data, bins, options = {}) {
+  const canvas = document.getElementById(canvasId);
+  const ctx = canvas.getContext("2d");
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width = canvas.clientWidth * dpr;
+  canvas.height = canvas.clientHeight * dpr;
+  ctx.scale(dpr, dpr);
+
+  const W = canvas.clientWidth, H = canvas.clientHeight;
+  ctx.clearRect(0, 0, W, H);
+
+  const padL = 48, padR = 18, padT = 18, padB = 42;
+  const plotW = W - padL - padR, plotH = H - padT - padB;
+
+  const hist = histogram(data, bins, options.fixedMin, options.fixedMax);
+  const maxCount = Math.max(...hist.counts);
+
+  ctx.strokeStyle = "#222";
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(padL, padT);
+  ctx.lineTo(padL, padT + plotH);
+  ctx.lineTo(padL + plotW, padT + plotH);
+  ctx.stroke();
+
+  ctx.fillStyle = "#9bbce3";
+  hist.counts.forEach((c, i) => {
+    const x = padL + i * plotW / bins;
+    const barW = Math.max(1, plotW / bins - 1);
+    const barH = c / maxCount * plotH;
+    ctx.fillRect(x, padT + plotH - barH, barW, barH);
+  });
+
+  if (options.normalOverlay) {
+    const mu = options.mu;
+    const sigma = options.sigma;
+    const scale = data.length * hist.width;
+    ctx.strokeStyle = "#d24b4b";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    for (let i = 0; i <= 400; i++) {
+      const xVal = hist.min + (hist.max - hist.min) * i / 400;
+      const expected = normalPDF(xVal, mu, sigma) * scale;
+      const x = padL + (xVal - hist.min) / (hist.max - hist.min) * plotW;
+      const y = padT + plotH - expected / maxCount * plotH;
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+  }
+
+  if (options.vline !== undefined) {
+    const x = padL + (options.vline - hist.min) / (hist.max - hist.min) * plotW;
+    ctx.strokeStyle = "#333";
+    ctx.setLineDash([5, 5]);
+    ctx.beginPath();
+    ctx.moveTo(x, padT);
+    ctx.lineTo(x, padT + plotH);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
+  ctx.fillStyle = "#222";
+  ctx.font = "12px system-ui";
+  ctx.fillText(hist.min.toFixed(options.decimals ?? 2), padL, H - 14);
+  ctx.fillText(hist.max.toFixed(options.decimals ?? 2), padL + plotW - 38, H - 14);
+  ctx.fillText("frequency", 6, padT + 12);
+}
+
+function runSimulation() {
+  const p = Number(document.getElementById("p").value);
+  const n = Number(document.getElementById("n").value);
+  const reps = Number(document.getElementById("reps").value);
+  const bins = Number(document.getElementById("bins").value);
+
+  const xs = [];
+  const phats = [];
+  for (let r = 0; r < reps; r++) {
+    const x = sampleBinomial(n, p);
+    xs.push(x);
+    phats.push(x / n);
+  }
+
+  const xMean = n * p;
+  const xSd = Math.sqrt(n * p * (1 - p));
+  const phatMeanTheory = p;
+  const phatSETheory = Math.sqrt(p * (1 - p) / n);
+
+  const np = n * p;
+  const nq = n * (1 - p);
+  const approxMsg = (np >= 5 && nq >= 5)
+    ? '<span class="ok">正規近似の目安 np ≥ 5, n(1-p) ≥ 5 を満たしています。</span>'
+    : '<span class="warn">正規近似の目安 np ≥ 5, n(1-p) ≥ 5 を満たしていません。分布の歪みや離散性に注意してください。</span>';
+
+  document.getElementById("stats").innerHTML =
+    '<strong>結果</strong><br>' +
+    'np = ' + np.toFixed(2) + ', n(1-p) = ' + nq.toFixed(2) + '　' + approxMsg + '<br>' +
+    '理論上の E(p̂) = p = ' + phatMeanTheory.toFixed(3) + '<br>' +
+    'シミュレーション上の p̂ の平均 = ' + mean(phats).toFixed(3) + '<br>' +
+    '理論上の standard error = √{p(1-p)/n} = ' + phatSETheory.toFixed(4) + '<br>' +
+    'シミュレーション上の p̂ の標準偏差 = ' + sd(phats).toFixed(4) + '<br>' +
+    '<span class="note">p が 0.5 に近く、かつ n が大きいほど、p̂ の分布は左右対称な正規分布に近づきます。</span>';
+
+  drawHistogram("binomial", xs, Math.min(n + 1, Math.max(10, Math.round(Math.sqrt(reps) * 1.4))), {
+    fixedMin: 0,
+    fixedMax: n,
+    normalOverlay: true,
+    mu: xMean,
+    sigma: xSd,
+    vline: xMean,
+    decimals: 0
+  });
+
+  drawHistogram("phat", phats, bins, {
+    fixedMin: 0,
+    fixedMax: 1,
+    normalOverlay: true,
+    mu: phatMeanTheory,
+    sigma: phatSETheory,
+    vline: p,
+    decimals: 2
+  });
+}
+
+runSimulation();
+</script>
+</body>
+</html>
